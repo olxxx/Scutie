@@ -1,0 +1,1137 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Scutie</title>
+<link rel="stylesheet" href="vendor/github.min.css" />
+<style>
+  /* ================= 1. 主题颜色与全局尺寸（修改配色/宽度看这里） ================= */
+  :root {
+    --sidebar-width: 276px;
+    --sidebar-bg: #f0f2f6;
+    --main-bg: #ffffff;
+    --border: #dfe3ea;
+    --text: #1f2329;
+    --muted: #6b7280;
+    --accent: #ff4b4b;
+    --accent-hover: #e03e3e;
+    --tip-bg: #eaf2fd;
+    --tip-text: #1d4ed8;
+    --user-card: #f4f5f7;
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    font-family: "Microsoft YaHei UI", "PingFang SC", "Segoe UI", sans-serif;
+    background: var(--main-bg); color: var(--text);
+    overflow: hidden;
+  }
+  .app { display: flex; width: 100%; height: 100%; position: relative; }
+
+  /* ================= 2. 左侧边栏与折叠按钮 ================= */
+  .sidebar {
+    width: var(--sidebar-width); min-width: var(--sidebar-width); height: 100%;
+    background: var(--sidebar-bg);
+    border-right: 1px solid #e6e8ec;
+    display: flex; flex-direction: column;
+    overflow-y: auto; overflow-x: hidden;
+    padding: 12px 18px 22px;
+    transition: margin-left 0.22s ease, opacity 0.2s ease;
+    user-select: none;
+    position: relative;
+  }
+  .sidebar.collapsed {
+    margin-left: calc(-1 * var(--sidebar-width));
+    opacity: 0;
+    pointer-events: none;
+  }
+  .sidebar::-webkit-scrollbar { width: 6px; }
+  .sidebar::-webkit-scrollbar-thumb { background: #cdd2db; border-radius: 3px; }
+  .sidebar::-webkit-scrollbar-thumb:hover { background: #b3bac6; }
+
+  /* 侧栏右上角 « 按钮：默认隐藏，鼠标进入左侧边栏区域才浮现 */
+  .sidebar-top-bar {
+    display: flex; justify-content: flex-end; align-items: center;
+    height: 26px; margin-bottom: 2px; flex-shrink: 0;
+  }
+  .collapse-btn {
+    width: 28px; height: 28px; border-radius: 7px;
+    border: none; background: transparent;
+    color: #7c8494; font-size: 16px; font-weight: 600;
+    cursor: pointer; display: flex; align-items: center; justify-content: center;
+    opacity: 0; transition: opacity 0.16s ease, background 0.15s ease, color 0.15s ease;
+  }
+  .sidebar:hover .collapse-btn,
+  .collapse-btn:focus-visible {
+    opacity: 1;
+  }
+  .collapse-btn:hover {
+    background: #e2e6ed; color: #31333f;
+  }
+
+  /* 侧栏收起后：主区左侧悬浮感应带，鼠标到达左侧区域时显示 » 展开按钮 */
+  .expand-hotspot {
+    position: fixed; left: 0; top: 0; width: 56px; height: 100vh;
+    z-index: 50; display: none; pointer-events: none;
+  }
+  .expand-hotspot.active {
+    display: block; pointer-events: auto;
+  }
+  .expand-btn {
+    position: absolute; left: 14px; top: 16px;
+    width: 30px; height: 30px; border-radius: 8px;
+    border: 1px solid #e5e7eb; background: rgba(244, 245, 247, 0.94);
+    color: #5f6675; font-size: 16px; font-weight: 600;
+    cursor: pointer; display: flex; align-items: center; justify-content: center;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.06);
+    opacity: 0; transition: opacity 0.16s ease, background 0.15s ease, color 0.15s ease;
+  }
+  .expand-hotspot:hover .expand-btn,
+  .expand-btn:focus-visible {
+    opacity: 1;
+  }
+  .expand-btn:hover {
+    background: #e6e9ef; color: #1f2329;
+  }
+
+  .sec-title {
+    font-size: 13px; font-weight: 600; color: #31333f;
+    margin: 0 0 8px;
+  }
+  .divider { height: 1px; background: var(--border); margin: 16px 0; flex-shrink: 0; }
+
+  .radio-row { display: flex; gap: 18px; align-items: center; margin-bottom: 2px; }
+  .radio-col { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
+  .radio-item {
+    display: inline-flex; align-items: center; gap: 8px;
+    font-size: 13.5px; color: #31333f; cursor: pointer;
+  }
+  .radio-item input[type="radio"] {
+    accent-color: var(--accent); width: 16px; height: 16px; margin: 0; cursor: pointer;
+  }
+
+  .select-box {
+    width: 100%; height: 36px; padding: 0 11px;
+    background: #fff; color: #31333f;
+    border: 1px solid #d0d7de; border-radius: 8px;
+    font-size: 13px; font-family: inherit; outline: none; cursor: pointer;
+  }
+  .select-box:focus { border-color: var(--accent); }
+
+  .warn-box {
+    margin-top: 10px; padding: 8px 10px; border-radius: 6px;
+    background: #fef3c7; color: #92400e; font-size: 12px; line-height: 1.45;
+    display: none;
+  }
+  .warn-box.show { display: block; }
+
+  .params-h { font-size: 15px; font-weight: 700; color: #1f2329; margin: 0 0 14px; }
+
+  /* ================= 3. 滑块间距与圆形样式 ================= */
+  .slider-item { margin-bottom: 18px; }
+  .slider-head {
+    display: flex; justify-content: space-between; align-items: center;
+    font-size: 12.5px; margin-bottom: 7px;
+  }
+  .slider-head .lbl { color: #31333f; }
+  .slider-head .val { color: var(--accent); font-weight: 600; font-variant-numeric: tabular-nums; }
+  .slider-item.disabled .slider-head .val { color: #9ca3af; }
+
+  input[type="range"].cu-range {
+    -webkit-appearance: none; appearance: none;
+    width: 100%; height: 5px; border-radius: 999px;
+    background: #dce0e6; outline: none; cursor: pointer; margin: 5px 0;
+  }
+  input[type="range"].cu-range::-webkit-slider-thumb {
+    -webkit-appearance: none; appearance: none;
+    width: 14px; height: 14px; border-radius: 50%;
+    background: var(--accent); border: none;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.22);
+    cursor: pointer; transition: transform 0.1s ease;
+  }
+  input[type="range"].cu-range::-webkit-slider-thumb:hover {
+    transform: scale(1.14); background: var(--accent-hover);
+  }
+  input[type="range"].cu-range:disabled { cursor: not-allowed; opacity: 0.55; }
+  input[type="range"].cu-range:disabled::-webkit-slider-thumb { background: #9ca3af; cursor: not-allowed; }
+
+  .check-row {
+    display: flex; align-items: center; gap: 9px;
+    font-size: 13px; color: #31333f; margin: 6px 0 18px; cursor: pointer;
+  }
+  .check-row input[type="checkbox"] {
+    accent-color: var(--accent); width: 16px; height: 16px; margin: 0; cursor: pointer;
+  }
+
+  .btn-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 2px; }
+  .side-btn {
+    height: 36px; border-radius: 8px; font-size: 13px; font-family: inherit;
+    background: #fff; color: #31333f; border: 1px solid #d0d7de;
+    cursor: pointer; transition: background 0.15s ease, border-color 0.15s ease;
+  }
+  .side-btn:hover:not(:disabled) { background: #f8fafc; border-color: #b8c0cc; }
+  .side-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+  /* ================= 4. 主对话区域与卡片 ================= */
+  .main {
+    flex: 1; min-width: 0; height: 100%;
+    display: flex; flex-direction: column;
+    background: var(--main-bg);
+  }
+
+  .header {
+    display: flex; align-items: center; justify-content: center;
+    padding: 18px 24px 10px;
+    flex-shrink: 0;
+  }
+  .title-wrap { text-align: center; }
+  .title-wrap h1 {
+    margin: 0; font-size: 26px; font-weight: 700; color: #1f2329; letter-spacing: -0.3px;
+  }
+  .mode-pill {
+    display: inline-block; margin-top: 8px; padding: 4px 12px;
+    border-radius: 6px; font-size: 12px; font-weight: 500;
+    background: var(--tip-bg); color: var(--tip-text);
+  }
+  .mode-pill.error { background: #fee2e2; color: #b91c1c; }
+
+  .chat-scroll {
+    flex: 1; overflow-y: auto; padding: 10px 24px 14px;
+  }
+  .chat-scroll::-webkit-scrollbar { width: 7px; }
+  .chat-scroll::-webkit-scrollbar-thumb { background: #d5d9e2; border-radius: 4px; }
+  .chat-scroll::-webkit-scrollbar-thumb:hover { background: #b8bec9; }
+
+  .chat-inner {
+    max-width: 780px; margin: 0 auto;
+    display: flex; flex-direction: column; gap: 12px;
+  }
+
+  .msg-card {
+    display: flex; align-items: flex-start; gap: 12px;
+    padding: 13px 15px; border-radius: 10px;
+  }
+  .msg-card.user { background: var(--user-card); }
+  .msg-card.assistant { background: #fff; border: 1px solid #eceef2; }
+
+  .badge {
+    width: 28px; height: 28px; min-width: 28px; border-radius: 6px;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 12px; font-weight: 700; color: #fff; margin-top: 1px;
+    user-select: none;
+  }
+  .badge.user { background: #ff5a5f; }
+  .badge.assistant { background: #f59e0b; }
+
+  .msg-body { flex: 1; min-width: 0; }
+  .msg-text {
+    font-size: 14px; line-height: 1.65; color: var(--text);
+    word-break: break-word; overflow-wrap: anywhere;
+    user-select: text; -webkit-user-select: text; cursor: text;
+  }
+  .msg-text.plain { white-space: pre-wrap; }
+  .msg-text.md > *:first-child { margin-top: 0; }
+  .msg-text.md > *:last-child { margin-bottom: 0; }
+  .msg-text.md p { margin: 0 0 8px; }
+  .msg-text.md h1, .msg-text.md h2, .msg-text.md h3,
+  .msg-text.md h4, .msg-text.md h5, .msg-text.md h6 {
+    margin: 12px 0 6px; font-weight: 700; line-height: 1.35; color: #111827;
+  }
+  .msg-text.md h1 { font-size: 19px; }
+  .msg-text.md h2 { font-size: 17px; }
+  .msg-text.md h3 { font-size: 15.5px; }
+  .msg-text.md h4, .msg-text.md h5, .msg-text.md h6 { font-size: 14px; }
+  .msg-text.md ul, .msg-text.md ol { margin: 4px 0 10px; padding-left: 22px; }
+  .msg-text.md li { margin: 3px 0; }
+  .msg-text.md blockquote {
+    margin: 8px 0; padding: 6px 12px;
+    border-left: 3px solid #cbd5e1; background: #f8fafc; color: #475569;
+    border-radius: 0 6px 6px 0;
+  }
+  .msg-text.md hr { border: none; border-top: 1px solid #e5e7eb; margin: 12px 0; }
+  .msg-text.md a { color: #2563eb; text-decoration: none; }
+  .msg-text.md a:hover { text-decoration: underline; }
+  .msg-text.md table {
+    border-collapse: collapse; margin: 8px 0; width: auto; max-width: 100%;
+    display: block; overflow-x: auto; font-size: 13px;
+  }
+  .msg-text.md th, .msg-text.md td {
+    border: 1px solid #dfe3ea; padding: 6px 10px; text-align: left;
+  }
+  .msg-text.md th { background: #f4f6f8; font-weight: 600; }
+  .msg-text.md code.inline-code {
+    font-family: "Cascadia Code", "JetBrains Mono", "Consolas", "Microsoft YaHei Mono", monospace;
+    font-size: 12.8px; padding: 1px 5px; border-radius: 4px;
+    background: #f1f3f5; color: #c7254e; border: 1px solid #e5e7eb;
+  }
+
+  /* Markdown 代码块与语法高亮（可在此修改代码配色） */
+  .code-block {
+    margin: 8px 0; border-radius: 8px; overflow: hidden;
+    border: 1px solid #dfe3ea; background: #f6f8fa;
+  }
+  .code-head {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 5px 12px; background: #eef1f5; border-bottom: 1px solid #dfe3ea;
+    font-size: 11.5px; color: #57606a; user-select: none;
+  }
+  .code-lang {
+    font-family: "Cascadia Code", "Consolas", monospace;
+    font-weight: 600; text-transform: lowercase;
+  }
+  .copy-code-btn {
+    border: 1px solid #d0d7de; background: #fff; color: #374151;
+    border-radius: 5px; padding: 2px 9px; font-size: 11.5px;
+    font-family: inherit; cursor: pointer;
+    transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+  }
+  .copy-code-btn:hover { background: #f3f4f6; border-color: #b8c0cc; }
+  .copy-code-btn.copied { color: #16a34a; border-color: #86efac; background: #f0fdf4; }
+  .code-block pre {
+    margin: 0; padding: 11px 14px; overflow-x: auto;
+    font-family: "Cascadia Code", "JetBrains Mono", "Consolas", monospace;
+    font-size: 13px; line-height: 1.55; color: #24292f;
+    tab-size: 4; white-space: pre; user-select: text;
+  }
+  .code-block pre code.hljs {
+    background: transparent; padding: 0; margin: 0;
+    font-family: inherit; font-size: inherit; line-height: inherit;
+    display: block; overflow-x: visible;
+  }
+  .code-block pre::-webkit-scrollbar { height: 6px; }
+  .code-block pre::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 3px; }
+  .msg-stats {
+    margin-top: 6px; font-size: 11.5px; color: var(--muted);
+    user-select: none;
+  }
+
+  .pretrain-card {
+    padding: 14px 16px; border-radius: 10px;
+    background: #fff; border: 1px solid #e2e5eb;
+  }
+  .pretrain-prompt {
+    font-size: 12.5px; font-weight: 600; color: #4b5563;
+    margin-bottom: 6px; white-space: pre-wrap; word-break: break-word;
+    user-select: text; -webkit-user-select: text; cursor: text;
+  }
+
+  /* ================= 5. 底部自动增高输入框 ================= */
+  .composer-outer {
+    padding: 4px 24px 20px; flex-shrink: 0;
+  }
+  .composer {
+    max-width: 780px; margin: 0 auto;
+    display: flex; align-items: flex-end; gap: 8px;
+    background: #f6f7f9; border: 1px solid #d0d7de; border-radius: 12px;
+    padding: 8px 10px 8px 14px;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  }
+  .composer:focus-within {
+    border-color: #9ca3af; background: #fff;
+    box-shadow: 0 1px 4px rgba(0,0,0,0.05);
+  }
+  .composer textarea {
+    flex: 1; border: none; outline: none; resize: none; background: transparent;
+    font-family: inherit; font-size: 14px; line-height: 1.5; color: var(--text);
+    height: 44px; min-height: 44px; max-height: 168px;
+    padding: 9px 0; overflow-y: hidden;
+  }
+  .composer textarea::placeholder { color: #9ca3af; }
+  .send-btn {
+    width: 36px; height: 36px; min-width: 36px; border-radius: 8px;
+    border: none; background: #e5e7eb; color: #374151;
+    font-size: 16px; font-weight: 700; cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+    margin-bottom: 3px; transition: background 0.15s ease, color 0.15s ease;
+  }
+  .send-btn.active { background: #1f2329; color: #fff; }
+  .send-btn.stop { background: var(--accent); color: #fff; }
+  .send-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+</style>
+</head>
+<body>
+<div class="app">
+  <!-- 收起后左侧悬浮展开区：鼠标移动到最左侧时自动出现 » -->
+  <div class="expand-hotspot" id="expandHotspot">
+    <button class="expand-btn" id="btnExpand" title="展开侧边栏">»</button>
+  </div>
+
+  <aside class="sidebar" id="sidebar">
+    <div class="sidebar-top-bar">
+      <button class="collapse-btn" id="btnCollapse" title="收起侧边栏">«</button>
+    </div>
+
+    <div class="sec-title" id="lblLang">Language / 语言</div>
+    <div class="radio-row">
+      <label class="radio-item"><input type="radio" name="lang" value="zh" checked /> 中文</label>
+      <label class="radio-item"><input type="radio" name="lang" value="en" /> English</label>
+    </div>
+
+    <div class="divider"></div>
+
+    <div class="sec-title" id="lblMode">运行模式</div>
+    <div class="radio-col">
+      <label class="radio-item"><input type="radio" name="mode" value="chat" checked /> <span id="txtModeChat">对话模式 (SFT)</span></label>
+      <label class="radio-item"><input type="radio" name="mode" value="pretrain" /> <span id="txtModePretrain">续写模式 (Pretrain)</span></label>
+    </div>
+
+    <div class="sec-title" id="lblWeight">模型权重</div>
+    <select class="select-box" id="selWeight"></select>
+    <div class="warn-box" id="warnBox"></div>
+
+    <div class="divider"></div>
+
+    <div class="params-h" id="lblParams">生成参数</div>
+
+    <div class="slider-item" id="rowHistory">
+      <div class="slider-head"><span class="lbl" id="lblHistory">历史对话轮数</span><span class="val" id="valHistory">0</span></div>
+      <input type="range" class="cu-range" id="slHistory" min="0" max="8" step="1" value="0" />
+    </div>
+
+    <label class="check-row">
+      <input type="checkbox" id="chkSample" checked />
+      <span id="lblSample">启用采样解码 (do_sample)</span>
+    </label>
+
+    <div class="slider-item">
+      <div class="slider-head"><span class="lbl" id="lblMaxLen">最大上下文长度 (tokens)</span><span class="val" id="valMaxLen">1024</span></div>
+      <input type="range" class="cu-range" id="slMaxLen" min="256" max="2048" step="64" value="1024" />
+    </div>
+
+    <div class="slider-item">
+      <div class="slider-head"><span class="lbl" id="lblMaxNew">单次最大生成长度</span><span class="val" id="valMaxNew">512</span></div>
+      <input type="range" class="cu-range" id="slMaxNew" min="64" max="1536" step="64" value="512" />
+    </div>
+
+    <div class="slider-item" id="rowTemp">
+      <div class="slider-head"><span class="lbl" id="lblTemp">温度 (Temperature)</span><span class="val" id="valTemp">0.60</span></div>
+      <input type="range" class="cu-range" id="slTemp" min="0.10" max="1.50" step="0.05" value="0.60" />
+    </div>
+
+    <div class="slider-item" id="rowTopP">
+      <div class="slider-head"><span class="lbl" id="lblTopP">Top-p</span><span class="val" id="valTopP">0.85</span></div>
+      <input type="range" class="cu-range" id="slTopP" min="0.10" max="1.00" step="0.05" value="0.85" />
+    </div>
+
+    <div class="slider-item" id="rowTopK">
+      <div class="slider-head"><span class="lbl" id="lblTopK">Top-k</span><span class="val" id="valTopK">30</span></div>
+      <input type="range" class="cu-range" id="slTopK" min="0" max="100" step="5" value="30" />
+    </div>
+
+    <div class="slider-item">
+      <div class="slider-head"><span class="lbl" id="lblRep">重复惩罚 (Repetition Penalty)</span><span class="val" id="valRep">1.05</span></div>
+      <input type="range" class="cu-range" id="slRep" min="1.00" max="1.50" step="0.01" value="1.05" />
+    </div>
+
+    <div class="divider"></div>
+
+    <div class="btn-row">
+      <button class="side-btn" id="btnClear">清空记录</button>
+      <button class="side-btn" id="btnRegen" disabled>重新生成</button>
+    </div>
+  </aside>
+
+  <main class="main">
+    <div class="header">
+      <div class="title-wrap">
+        <h1>Scutie</h1>
+        <div class="mode-pill" id="modePill">对话模式 (SFT)</div>
+      </div>
+    </div>
+
+    <div class="chat-scroll" id="chatScroll">
+      <div class="chat-inner" id="chatInner"></div>
+    </div>
+
+    <div class="composer-outer">
+      <div class="composer">
+        <textarea id="txtInput" rows="1" placeholder="给 Scutie 发送消息... (Enter 发送，Shift+Enter 换行)"></textarea>
+        <button class="send-btn" id="btnSend" disabled>↑</button>
+      </div>
+    </div>
+  </main>
+</div>
+
+<script src="vendor/marked.min.js"></script>
+<script src="vendor/purify.min.js"></script>
+<script src="vendor/highlight.min.js"></script>
+<script>
+const TEXTS = {
+  zh: {
+    lang_label: "Language / 语言",
+    mode_label: "运行模式",
+    mode_chat: "对话模式 (SFT)",
+    mode_pretrain: "续写模式 (Pretrain)",
+    weight_label: "模型权重",
+    mismatch_chat: "当前为对话模式，所选权重像预训练权重，建议切换为 SFT 权重。",
+    mismatch_pretrain: "当前为续写模式，所选权重像 SFT 权重，建议切换为预训练权重。",
+    params_header: "生成参数",
+    history_rounds: "历史对话轮数",
+    do_sample: "启用采样解码 (do_sample)",
+    max_length: "最大上下文长度 (tokens)",
+    max_new_tokens: "单次最大生成长度",
+    temperature: "温度 (Temperature)",
+    top_p: "Top-p",
+    top_k: "Top-k",
+    rep_penalty: "重复惩罚 (Repetition Penalty)",
+    clear_btn: "清空记录",
+    regen_btn: "重新生成",
+    chat_ph: "给 Scutie 发送消息... (Enter 发送，Shift+Enter 换行)",
+    pretrain_ph: "输入续写前缀文本... (Enter 发送，Shift+Enter 换行)",
+    prompt_prefix: "提示词",
+    loading: "正在加载模型...",
+    generating: "正在生成...",
+    no_weights: "未在 model 目录找到 .onnx 模型文件",
+    copy_code: "复制",
+    copied_code: "已复制",
+  },
+  en: {
+    lang_label: "Language / 语言",
+    mode_label: "Mode",
+    mode_chat: "Chat Mode (SFT)",
+    mode_pretrain: "Completion Mode (Pretrain)",
+    weight_label: "Checkpoint",
+    mismatch_chat: "Chat mode is active, but selected file looks like a pretrain model.",
+    mismatch_pretrain: "Completion mode is active, but selected file looks like an SFT model.",
+    params_header: "Generation Settings",
+    history_rounds: "History Rounds",
+    do_sample: "Sampling (do_sample)",
+    max_length: "Max Context Length (tokens)",
+    max_new_tokens: "Max New Tokens",
+    temperature: "Temperature",
+    top_p: "Top-p",
+    top_k: "Top-k",
+    rep_penalty: "Repetition Penalty",
+    clear_btn: "Clear",
+    regen_btn: "Regenerate",
+    chat_ph: "Message Scutie... (Enter to send, Shift+Enter for newline)",
+    pretrain_ph: "Enter prefix text to continue... (Enter to send, Shift+Enter for newline)",
+    prompt_prefix: "Prompt",
+    loading: "Loading model...",
+    generating: "Generating...",
+    no_weights: "No .onnx files found in the model directory",
+    copy_code: "Copy",
+    copied_code: "Copied",
+  }
+};
+
+const state = {
+  initialized: false,
+  lang: "zh",
+  mode: "chat",
+  weights: [],
+  selectedWeight: "",
+  modelReady: false,
+  isGenerating: false,
+  chatMessages: [],
+  pretrainRecords: [],
+  activeTextEl: null,
+  activeStatsEl: null,
+  activePrompt: "",
+  loadErr: ""
+};
+
+const $ = (id) => document.getElementById(id);
+
+function updateRangeTrack(el) {
+  const min = parseFloat(el.min), max = parseFloat(el.max), val = parseFloat(el.value);
+  const pct = max > min ? ((val - min) / (max - min)) * 100 : 0;
+  const col = el.disabled ? "#b0b7c3" : "#ff4b4b";
+  el.style.background = `linear-gradient(to right, ${col} 0%, ${col} ${pct}%, #dce0e6 ${pct}%, #dce0e6 100%)`;
+}
+
+function syncSlider(id, valId, decimals) {
+  const sl = $(id), vl = $(valId);
+  const refresh = () => {
+    const num = parseFloat(sl.value);
+    vl.textContent = decimals > 0 ? num.toFixed(decimals) : String(Math.round(num));
+    updateRangeTrack(sl);
+  };
+  sl.addEventListener("input", refresh);
+  refresh();
+  return refresh;
+}
+
+const refreshSliders = [
+  syncSlider("slHistory", "valHistory", 0),
+  syncSlider("slMaxLen", "valMaxLen", 0),
+  syncSlider("slMaxNew", "valMaxNew", 0),
+  syncSlider("slTemp", "valTemp", 2),
+  syncSlider("slTopP", "valTopP", 2),
+  syncSlider("slTopK", "valTopK", 0),
+  syncSlider("slRep", "valRep", 2),
+];
+
+function applyDefaultParams() {
+  $("slHistory").value = 0;
+  $("chkSample").checked = true;
+  $("slMaxLen").value = 1024;
+  $("slMaxNew").value = 512;
+  $("slTemp").value = 0.60;
+  $("slTopP").value = 0.85;
+  $("slTopK").value = 30;
+  $("slRep").value = 1.05;
+  updateSampleDisabled();
+  refreshSliders.forEach(fn => fn());
+}
+
+function updateSampleDisabled() {
+  const on = $("chkSample").checked;
+  ["slTemp", "slTopP", "slTopK"].forEach((id) => {
+    $(id).disabled = !on;
+    updateRangeTrack($(id));
+  });
+  ["rowTemp", "rowTopP", "rowTopK"].forEach(id => $(id).classList.toggle("disabled", !on));
+}
+
+function matchWeight(mode) {
+  if (!state.weights.length) return "";
+  const pref = mode === "chat" ? "scutie_sft.onnx" : "scutie_pretrain.onnx";
+  if (state.weights.includes(pref)) return pref;
+  const kw = mode === "chat" ? "sft" : "pretrain";
+  return state.weights.find(w => w.toLowerCase().includes(kw)) || state.weights[0];
+}
+
+function refreshTexts() {
+  const t = TEXTS[state.lang];
+  $("lblLang").textContent = t.lang_label;
+  $("lblMode").textContent = t.mode_label;
+  $("txtModeChat").textContent = t.mode_chat;
+  $("txtModePretrain").textContent = t.mode_pretrain;
+  $("lblWeight").textContent = t.weight_label;
+  $("lblParams").textContent = t.params_header;
+  $("lblHistory").textContent = t.history_rounds;
+  $("lblSample").textContent = t.do_sample;
+  $("lblMaxLen").textContent = t.max_length;
+  $("lblMaxNew").textContent = t.max_new_tokens;
+  $("lblTemp").textContent = t.temperature;
+  $("lblTopP").textContent = t.top_p;
+  $("lblTopK").textContent = t.top_k;
+  $("lblRep").textContent = t.rep_penalty;
+  $("btnClear").textContent = t.clear_btn;
+  $("btnRegen").textContent = t.regen_btn;
+  $("txtInput").placeholder = state.mode === "chat" ? t.chat_ph : t.pretrain_ph;
+
+  $("rowHistory").style.display = state.mode === "chat" ? "block" : "none";
+
+  const pill = $("modePill");
+  pill.classList.remove("error");
+  if (!state.initialized) {
+    pill.textContent = t.loading;
+  } else if (!state.weights.length) {
+    pill.textContent = state.modelDir ? `${t.no_weights} (${state.modelDir})` : t.no_weights;
+    pill.classList.add("error");
+  } else if (state.loadErr) {
+    pill.textContent = state.loadErr;
+    pill.classList.add("error");
+  } else if (!state.modelReady) {
+    pill.textContent = `${t.loading} (${state.selectedWeight})`;
+  } else {
+    pill.textContent = state.mode === "chat" ? t.mode_chat : t.mode_pretrain;
+  }
+
+  const warn = $("warnBox");
+  const lw = state.selectedWeight.toLowerCase();
+  if (state.mode === "chat" && lw.includes("pretrain")) {
+    warn.textContent = t.mismatch_chat; warn.classList.add("show");
+  } else if (state.mode === "pretrain" && lw.includes("sft")) {
+    warn.textContent = t.mismatch_pretrain; warn.classList.add("show");
+  } else {
+    warn.classList.remove("show");
+  }
+  updateControls();
+}
+
+function updateControls() {
+  const sendBtn = $("btnSend");
+  const txt = $("txtInput").value.trim();
+  if (state.isGenerating) {
+    sendBtn.textContent = "■";
+    sendBtn.className = "send-btn stop";
+    sendBtn.disabled = false;
+  } else {
+    sendBtn.textContent = "↑";
+    sendBtn.className = txt ? "send-btn active" : "send-btn";
+    sendBtn.disabled = !state.modelReady || !txt;
+  }
+  const hasRec = state.mode === "chat" ? state.chatMessages.length > 0 : state.pretrainRecords.length > 0;
+  $("btnRegen").disabled = state.isGenerating || !state.modelReady || !hasRec;
+}
+
+function autoResizeInput() {
+  const el = $("txtInput");
+  el.style.height = "auto";
+  const nextH = Math.min(168, Math.max(44, el.scrollHeight));
+  el.style.height = nextH + "px";
+  el.style.overflowY = el.scrollHeight > 168 ? "auto" : "hidden";
+}
+
+function isNearBottom() {
+  const sc = $("chatScroll");
+  return sc.scrollHeight - sc.scrollTop - sc.clientHeight < 90;
+}
+
+function scrollToBottom(force = false) {
+  const sc = $("chatScroll");
+  if (force || isNearBottom()) {
+    sc.scrollTop = sc.scrollHeight;
+  }
+}
+
+// ================= Markdown 渲染与代码块高亮（本地离线 marked + highlight.js + DOMPurify） =================
+function escapeHtml(s) {
+  return String(s || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+const mdParser = (() => {
+  if (typeof marked === "undefined" || !marked.Marked) return null;
+  const instance = new marked.Marked({
+    gfm: true,
+    breaks: true,
+  });
+  instance.use({
+    renderer: {
+      code(token) {
+        const raw = typeof token === "string" ? token : (token.text || "");
+        const lang = (typeof token === "string" ? arguments[1] : (token.lang || "")).trim();
+        let highlighted = escapeHtml(raw);
+        let detected = lang;
+        if (typeof hljs !== "undefined") {
+          try {
+            if (lang && hljs.getLanguage(lang)) {
+              highlighted = hljs.highlight(raw, { language: lang, ignoreIllegals: true }).value;
+            } else {
+              const auto = hljs.highlightAuto(raw);
+              highlighted = auto.value;
+              if (!detected && auto.language) detected = auto.language;
+            }
+          } catch (_) {
+            highlighted = escapeHtml(raw);
+          }
+        }
+        const label = escapeHtml(detected || "text");
+        const langCls = lang ? ` language-${escapeHtml(lang.toLowerCase())}` : "";
+        const copyTxt = escapeHtml(TEXTS[state.lang].copy_code);
+        return (
+          `<div class="code-block">` +
+            `<div class="code-head"><span class="code-lang">${label}</span><button type="button" class="copy-code-btn">${copyTxt}</button></div>` +
+            `<pre><code class="hljs${langCls}">${highlighted}</code></pre>` +
+          `</div>`
+        );
+      },
+      link(token) {
+        const href = (typeof token === "string" ? token : (token.href || "")).trim();
+        const title = (typeof token === "object" && token.title) ? ` title="${escapeHtml(token.title)}"` : "";
+        const text = (typeof token === "object" && token.tokens)
+          ? this.parser.parseInline(token.tokens)
+          : escapeHtml(typeof token === "object" ? (token.text || href) : (arguments[2] || href));
+        if (/^(?:https?:\/\/|mailto:)/i.test(href)) {
+          return `<a href="${escapeHtml(href)}"${title} target="_blank" rel="noopener noreferrer">${text}</a>`;
+        }
+        return text;
+      }
+    }
+  });
+  return instance;
+})();
+
+function renderMarkdown(md) {
+  const src = String(md || "");
+  if (!mdParser) return `<p>${escapeHtml(src).replace(/\n/g, "<br />")}</p>`;
+  const rawHtml = mdParser.parse(src);
+  if (typeof DOMPurify !== "undefined") {
+    return DOMPurify.sanitize(rawHtml, {
+      ADD_TAGS: ["button"],
+      ADD_ATTR: ["target", "rel", "class", "type"],
+    });
+  }
+  return rawHtml;
+}
+
+function setMsgContent(el, role, content) {
+  if (role === "assistant" && state.mode === "chat") {
+    el.className = "msg-text md";
+    el.innerHTML = renderMarkdown(content);
+  } else {
+    el.className = "msg-text plain";
+    el.textContent = content;
+  }
+}
+
+function copyTextFallback(text) {
+  const ta = document.createElement("textarea");
+  ta.value = text;
+  ta.style.position = "fixed";
+  ta.style.left = "-9999px";
+  document.body.appendChild(ta);
+  ta.select();
+  try { document.execCommand("copy"); } catch (_) {}
+  document.body.removeChild(ta);
+}
+
+$("chatInner").addEventListener("click", async (e) => {
+  const btn = e.target.closest(".copy-code-btn");
+  if (!btn) return;
+  const codeEl = btn.closest(".code-block")?.querySelector("code");
+  if (!codeEl) return;
+  const rawCode = codeEl.textContent || "";
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(rawCode);
+    } else {
+      copyTextFallback(rawCode);
+    }
+  } catch (_) {
+    copyTextFallback(rawCode);
+  }
+  const t = TEXTS[state.lang];
+  btn.textContent = t.copied_code;
+  btn.classList.add("copied");
+  setTimeout(() => {
+    btn.textContent = TEXTS[state.lang].copy_code;
+    btn.classList.remove("copied");
+  }, 1400);
+});
+
+function createChatCard(role, content, stats = "") {
+  const card = document.createElement("div");
+  card.className = `msg-card ${role}`;
+
+  const badge = document.createElement("div");
+  badge.className = `badge ${role}`;
+  badge.textContent = role === "user" ? "U" : "S";
+
+  const body = document.createElement("div");
+  body.className = "msg-body";
+
+  const textEl = document.createElement("div");
+  setMsgContent(textEl, role, content);
+  body.appendChild(textEl);
+
+  let statsEl = null;
+  if (role === "assistant") {
+    statsEl = document.createElement("div");
+    statsEl.className = "msg-stats";
+    statsEl.textContent = stats;
+    body.appendChild(statsEl);
+  }
+
+  card.appendChild(badge);
+  card.appendChild(body);
+  $("chatInner").appendChild(card);
+  return { textEl, statsEl };
+}
+
+function createPretrainCard(prompt, cont, stats = "") {
+  const t = TEXTS[state.lang];
+  const card = document.createElement("div");
+  card.className = "pretrain-card";
+
+  const pEl = document.createElement("div");
+  pEl.className = "pretrain-prompt";
+  pEl.textContent = `${t.prompt_prefix}: ${prompt}`;
+
+  const bodyEl = document.createElement("div");
+  bodyEl.className = "msg-text plain";
+  bodyEl.textContent = prompt + cont;
+
+  const statsEl = document.createElement("div");
+  statsEl.className = "msg-stats";
+  statsEl.textContent = stats;
+
+  card.appendChild(pEl);
+  card.appendChild(bodyEl);
+  card.appendChild(statsEl);
+  $("chatInner").appendChild(card);
+  return { textEl: bodyEl, statsEl };
+}
+
+function rerenderHistory() {
+  $("chatInner").innerHTML = "";
+  if (state.mode === "chat") {
+    for (const m of state.chatMessages) {
+      createChatCard(m.role, m.content, m.stats || "");
+    }
+  } else {
+    for (const r of state.pretrainRecords) {
+      createPretrainCard(r.prompt, r.continuation, r.stats || "");
+    }
+  }
+  scrollToBottom(true);
+}
+
+function getGenParams() {
+  return {
+    history_rounds: parseInt($("slHistory").value, 10),
+    do_sample: $("chkSample").checked,
+    max_length: parseInt($("slMaxLen").value, 10),
+    max_new_tokens: parseInt($("slMaxNew").value, 10),
+    temperature: parseFloat($("slTemp").value),
+    top_p: parseFloat($("slTopP").value),
+    top_k: parseInt($("slTopK").value, 10),
+    repetition_penalty: parseFloat($("slRep").value),
+  };
+}
+
+function startGeneration(promptText) {
+  if (!state.modelReady || state.isGenerating) return;
+  const t = TEXTS[state.lang];
+  state.isGenerating = true;
+  state.activePrompt = promptText;
+
+  if (state.mode === "chat") {
+    state.chatMessages.push({ role: "user", content: promptText });
+    createChatCard("user", promptText);
+    const { textEl, statsEl } = createChatCard("assistant", t.generating, "");
+    state.activeTextEl = textEl;
+    state.activeStatsEl = statsEl;
+    scrollToBottom(true);
+    updateControls();
+
+    const convOnly = state.chatMessages.map(m => ({ role: m.role, content: m.content }));
+    window.pywebview.api.start_generate({
+      mode: "chat",
+      conversation: convOnly,
+      params: getGenParams(),
+    });
+  } else {
+    const { textEl, statsEl } = createPretrainCard(promptText, "", t.generating);
+    state.activeTextEl = textEl;
+    state.activeStatsEl = statsEl;
+    scrollToBottom(true);
+    updateControls();
+
+    window.pywebview.api.start_generate({
+      mode: "pretrain",
+      prompt: promptText,
+      params: getGenParams(),
+    });
+  }
+}
+
+function handleSendOrStop() {
+  if (state.isGenerating) {
+    window.pywebview.api.stop_generate();
+    return;
+  }
+  const el = $("txtInput");
+  const raw = el.value.trim();
+  if (!raw || !state.modelReady) return;
+  el.value = "";
+  autoResizeInput();
+  startGeneration(raw);
+}
+
+// Callbacks from Python
+window.onModelLoading = (weightName) => {
+  state.modelReady = false;
+  state.loadErr = "";
+  state.selectedWeight = weightName;
+  refreshTexts();
+};
+
+window.onModelReady = (weightName) => {
+  state.modelReady = true;
+  state.loadErr = "";
+  state.selectedWeight = weightName;
+  refreshTexts();
+};
+
+window.onModelError = (msg) => {
+  state.modelReady = false;
+  state.loadErr = msg;
+  refreshTexts();
+};
+
+window.onStreamUpdate = (payload) => {
+  if (!state.isGenerating || !state.activeTextEl) return;
+  const autoFollow = isNearBottom();
+  if (state.mode === "pretrain") {
+    state.activeTextEl.textContent = state.activePrompt + payload.text;
+  } else {
+    setMsgContent(state.activeTextEl, "assistant", payload.text);
+  }
+  if (state.activeStatsEl) state.activeStatsEl.textContent = payload.stats;
+  if (autoFollow) scrollToBottom(true);
+};
+
+window.onStreamDone = (payload) => {
+  if (!state.isGenerating) return;
+  if (!payload.aborted) {
+    if (state.mode === "chat") {
+      state.chatMessages.push({ role: "assistant", content: payload.text, stats: payload.stats });
+      if (state.activeTextEl) setMsgContent(state.activeTextEl, "assistant", payload.text);
+    } else {
+      state.pretrainRecords.push({ prompt: state.activePrompt, continuation: payload.text, stats: payload.stats });
+      if (state.activeTextEl) state.activeTextEl.textContent = state.activePrompt + payload.text;
+    }
+    if (state.activeStatsEl) state.activeStatsEl.textContent = payload.stats;
+    scrollToBottom(false);
+  }
+  state.isGenerating = false;
+  state.activeTextEl = null;
+  state.activeStatsEl = null;
+  updateControls();
+};
+
+// 侧边栏折叠与展开
+$("btnCollapse").addEventListener("click", () => {
+  $("sidebar").classList.add("collapsed");
+  $("expandHotspot").classList.add("active");
+});
+
+$("btnExpand").addEventListener("click", () => {
+  $("sidebar").classList.remove("collapsed");
+  $("expandHotspot").classList.remove("active");
+});
+
+document.querySelectorAll('input[name="lang"]').forEach(rb => {
+  rb.addEventListener("change", (e) => {
+    state.lang = e.target.value;
+    refreshTexts();
+    rerenderHistory();
+  });
+});
+
+document.querySelectorAll('input[name="mode"]').forEach(rb => {
+  rb.addEventListener("change", (e) => {
+    const newMode = e.target.value;
+    if (newMode === state.mode) return;
+    if (state.isGenerating) {
+      window.pywebview.api.abort_generate();
+      state.isGenerating = false;
+    }
+    state.mode = newMode;
+    applyDefaultParams();
+    const matched = matchWeight(newMode);
+    if (matched && matched !== state.selectedWeight) {
+      state.selectedWeight = matched;
+      $("selWeight").value = matched;
+      window.pywebview.api.switch_weight(matched);
+    }
+    refreshTexts();
+    rerenderHistory();
+  });
+});
+
+$("selWeight").addEventListener("change", (e) => {
+  const w = e.target.value;
+  if (!w || w === state.selectedWeight) return;
+  if (state.isGenerating) {
+    window.pywebview.api.abort_generate();
+    state.isGenerating = false;
+  }
+  state.selectedWeight = w;
+  refreshTexts();
+  window.pywebview.api.switch_weight(w);
+});
+
+$("chkSample").addEventListener("change", updateSampleDisabled);
+
+$("btnClear").addEventListener("click", () => {
+  if (state.isGenerating) {
+    window.pywebview.api.abort_generate();
+    state.isGenerating = false;
+  }
+  state.activeTextEl = null;
+  state.activeStatsEl = null;
+  if (state.mode === "chat") state.chatMessages = [];
+  else state.pretrainRecords = [];
+  rerenderHistory();
+  updateControls();
+});
+
+$("btnRegen").addEventListener("click", () => {
+  if (state.isGenerating || !state.modelReady) return;
+  if (state.mode === "chat") {
+    if (state.chatMessages.length && state.chatMessages[state.chatMessages.length - 1].role === "assistant") {
+      state.chatMessages.pop();
+    }
+    if (state.chatMessages.length && state.chatMessages[state.chatMessages.length - 1].role === "user") {
+      const prompt = state.chatMessages.pop().content;
+      rerenderHistory();
+      startGeneration(prompt);
+    }
+  } else if (state.pretrainRecords.length) {
+    const prompt = state.pretrainRecords.pop().prompt;
+    rerenderHistory();
+    startGeneration(prompt);
+  }
+});
+
+const txtInput = $("txtInput");
+txtInput.addEventListener("input", () => {
+  autoResizeInput();
+  updateControls();
+});
+txtInput.addEventListener("keydown", (e) => {
+  if (e.isComposing || e.keyCode === 229) return;
+  if (e.key === "Enter") {
+    if (e.shiftKey || e.ctrlKey) {
+      if (e.ctrlKey) {
+        e.preventDefault();
+        const start = txtInput.selectionStart;
+        const end = txtInput.selectionEnd;
+        txtInput.value = txtInput.value.slice(0, start) + "\n" + txtInput.value.slice(end);
+        txtInput.selectionStart = txtInput.selectionEnd = start + 1;
+        autoResizeInput();
+        updateControls();
+      }
+      return;
+    }
+    e.preventDefault();
+    handleSendOrStop();
+  }
+});
+$("btnSend").addEventListener("click", handleSendOrStop);
+
+let _appInited = false;
+async function initApp() {
+  if (_appInited) return;
+  if (!(window.pywebview && window.pywebview.api && typeof window.pywebview.api.get_init_state === "function")) {
+    return;
+  }
+  _appInited = true;
+  try {
+    const init = await window.pywebview.api.get_init_state();
+    state.initialized = true;
+    state.weights = (init && init.weights) ? init.weights : [];
+    state.selectedWeight = (init && init.selected_weight) ? init.selected_weight : "";
+    state.modelDir = (init && init.model_dir) ? init.model_dir : "";
+    const sel = $("selWeight");
+    sel.innerHTML = "";
+    if (!state.weights.length) {
+      const opt = document.createElement("option");
+      opt.value = ""; opt.textContent = "(none)";
+      sel.appendChild(opt);
+    } else {
+      for (const w of state.weights) {
+        const opt = document.createElement("option");
+        opt.value = w; opt.textContent = w;
+        sel.appendChild(opt);
+      }
+      sel.value = state.selectedWeight;
+    }
+    applyDefaultParams();
+    refreshTexts();
+    if (state.selectedWeight) {
+      window.pywebview.api.switch_weight(state.selectedWeight);
+    }
+  } catch (err) {
+    state.loadErr = "Init failed: " + String(err);
+    refreshTexts();
+  }
+}
+
+window.addEventListener("pywebviewready", initApp);
+initApp();
+</script>
+</body>
+</html>

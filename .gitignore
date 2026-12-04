@@ -1,0 +1,50 @@
+# Python caches
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Model weights & checkpoints (download from ModelScope / HuggingFace)
+weight/*.pth
+weight/*.pt
+weight/*.bin
+weight/*.safetensors
+*.pth
+*.ckpt
+
+# Training logs (generated locally during training)
+log/*.txt
+log/*.log
+
+# Datasets (download from https://www.modelscope.cn/datasets/olxxxx/Scutie)
+dataset/pretrain/
+dataset/sft/
+dataset/packed/
+dataset/meta/
+dataset/*.jsonl
+dataset/*.bin
+dataset/*.parquet
+
+# ONNX exports & PyInstaller build artifacts
+pack/model/
+pack/build/
+pack/dist/
+pack/.venv/
+*.onnx
+*.onnx.data
+
+# OS / IDE / temp
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+temp/
+*.tmp
+*.bak
