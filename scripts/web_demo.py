@@ -6,6 +6,7 @@ import os
 import random
 import sys
 import time
+import uuid
 from threading import Thread
 
 import numpy as np
@@ -15,6 +16,8 @@ from transformers import AutoTokenizer, TextIteratorStreamer
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.dirname(SCRIPT_DIR)
+SESSIONS_FILE = os.path.join(SCRIPT_DIR, "history", "web_sessions.json")
+TITLE_MAX_LEN = 16
 
 MODE_CHAT = "chat"
 MODE_PRETRAIN = "pretrain"
@@ -62,6 +65,12 @@ LANG_TEXTS = {
         "no_folders": "未找到包含可用 `.pth` 权重的模型目录，请检查 `--folder` 参数。",
         "no_weights": "在 `{weight_dir}` 下未找到 `.pth` 权重文件。",
         "prompt_prefix": "提示词",
+        "tab_history": "历史会话",
+        "tab_settings": "参数设置",
+        "new_session_btn": "+ 新建会话",
+        "new_session": "新会话",
+        "delete_session_tip": "删除会话",
+        "pretrain_history_note": "历史会话仅用于对话模式 (SFT)，点击下方会话可切回对话模式。",
     },
     "en": {
         "subtitle": "Lightweight Bilingual LLM · SFT Chat & Pretrain Completion Modes",
@@ -91,6 +100,12 @@ LANG_TEXTS = {
         "no_folders": "No model folder with `.pth` checkpoints found. Please check `--folder`.",
         "no_weights": "No `.pth` checkpoint files found in `{weight_dir}`.",
         "prompt_prefix": "Prompt",
+        "tab_history": "History",
+        "tab_settings": "Settings",
+        "new_session_btn": "+ New Chat",
+        "new_session": "New Chat",
+        "delete_session_tip": "Delete session",
+        "pretrain_history_note": "Session history is for Chat Mode (SFT). Clicking a session switches back to Chat Mode.",
     },
 }
 
@@ -384,6 +399,107 @@ def stream_generate(
     return answer, gen_tokens, elapsed
 
 
+def _make_session_id() -> str:
+    return f"s_{int(time.time() * 1000)}_{uuid.uuid4().hex[:6]}"
+
+
+def _derive_session_title(messages: list[dict], max_len: int = TITLE_MAX_LEN) -> str:
+    for m in messages:
+        if m.get("role") == "user":
+            clean = " ".join(str(m.get("content", "")).split())
+            if clean:
+                return (clean[:max_len] + "...") if len(clean) > max_len else clean
+    return ""
+
+
+def _new_empty_session() -> dict:
+    return {
+        "id": _make_session_id(),
+        "title": "",
+        "updated_at": time.time(),
+        "messages": [],
+    }
+
+
+def load_sft_sessions() -> tuple[list[dict], str]:
+    sessions: list[dict] = []
+    active_id = ""
+    if os.path.isfile(SESSIONS_FILE):
+        try:
+            with open(SESSIONS_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            raw_list = data.get("sessions", []) if isinstance(data, dict) else []
+            for item in raw_list:
+                if not isinstance(item, dict):
+                    continue
+                sid = str(item.get("id") or _make_session_id())
+                raw_msgs = item.get("messages", [])
+                msgs: list[dict] = []
+                if isinstance(raw_msgs, list):
+                    for m in raw_msgs:
+                        if isinstance(m, dict) and m.get("role") in ("user", "assistant"):
+                            entry = {"role": m["role"], "content": str(m.get("content", ""))}
+                            if m.get("stats"):
+                                entry["stats"] = str(m["stats"])
+                            msgs.append(entry)
+                sessions.append({
+                    "id": sid,
+                    "title": _derive_session_title(msgs),
+                    "updated_at": float(item.get("updated_at") or time.time()),
+                    "messages": msgs,
+                })
+            if isinstance(data, dict) and isinstance(data.get("active_id"), str):
+                active_id = data["active_id"]
+        except Exception:
+            sessions = []
+            active_id = ""
+
+    if not sessions:
+        fresh = _new_empty_session()
+        return [fresh], fresh["id"]
+
+    if not any(s["id"] == active_id for s in sessions):
+        active_id = sessions[0]["id"]
+    return sessions, active_id
+
+
+def save_sft_sessions(sessions: list[dict], active_id: str) -> None:
+    try:
+        os.makedirs(os.path.dirname(SESSIONS_FILE), exist_ok=True)
+        payload = {"active_id": active_id, "sessions": sessions}
+        tmp = SESSIONS_FILE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, SESSIONS_FILE)
+    except OSError:
+        pass
+
+
+def _get_active_session() -> dict:
+    sessions: list[dict] = st.session_state.sft_sessions
+    active_id: str = st.session_state.active_session_id
+    for s in sessions:
+        if s["id"] == active_id:
+            return s
+    if not sessions:
+        fresh = _new_empty_session()
+        sessions.append(fresh)
+    st.session_state.active_session_id = sessions[0]["id"]
+    return sessions[0]
+
+
+def _sync_active_session(touch: bool = False) -> None:
+    sessions: list[dict] = st.session_state.sft_sessions
+    sess = _get_active_session()
+    sess["title"] = _derive_session_title(sess["messages"])
+    if touch:
+        sess["updated_at"] = time.time()
+        if sessions and sessions[0]["id"] != sess["id"]:
+            sessions.remove(sess)
+            sessions.insert(0, sess)
+    save_sft_sessions(sessions, sess["id"])
+
+
 def _apply_mode_defaults(mode: str) -> None:
     defaults = MODE_DEFAULTS[mode]
     st.session_state["max_length"] = defaults["max_length"]
@@ -415,129 +531,194 @@ def _init_session_state(folders: list[tuple[str, str]], args: argparse.Namespace
         if weights:
             idx = match_weight_index(weights, st.session_state.mode, args.pretrain_name, args.sft_name)
             st.session_state.selected_weight = weights[idx]
-    if "chat_messages" not in st.session_state:
-        st.session_state.chat_messages = []
+    if "sft_sessions" not in st.session_state:
+        sessions, active_id = load_sft_sessions()
+        st.session_state.sft_sessions = sessions
+        st.session_state.active_session_id = active_id
     if "pretrain_records" not in st.session_state:
         st.session_state.pretrain_records = []
     if "pending_regen" not in st.session_state:
         st.session_state.pending_regen = False
 
 
+def _ensure_chat_mode(weights: list[str], args: argparse.Namespace) -> None:
+    if st.session_state.mode != MODE_CHAT:
+        st.session_state.mode = MODE_CHAT
+        _apply_mode_defaults(MODE_CHAT)
+        if weights:
+            idx = match_weight_index(weights, MODE_CHAT, args.pretrain_name, args.sft_name)
+            st.session_state.selected_weight = weights[idx]
+
+
 def render_sidebar(
     folders: list[tuple[str, str]], args: argparse.Namespace
 ) -> tuple[str, str, str, dict]:
-    lang_map = {"中文": "zh", "English": "en"}
-    cur_lang = st.session_state.get("lang", "zh")
-    lang_choice = st.sidebar.radio(
-        "Language / 语言",
-        list(lang_map.keys()),
-        index=0 if cur_lang == "zh" else 1,
-        horizontal=True,
-    )
-    if lang_map[lang_choice] != cur_lang:
-        st.session_state.lang = lang_map[lang_choice]
-        st.rerun()
-
-    st.sidebar.divider()
-
     folder_paths = [p for _, p in folders]
     folder_labels = {p: name for name, p in folders}
     cur_folder = st.session_state.get("selected_folder", folder_paths[0])
-    f_index = folder_paths.index(cur_folder) if cur_folder in folder_paths else 0
-    selected_folder = st.sidebar.selectbox(
-        t("folder_label"),
-        folder_paths,
-        index=f_index,
-        format_func=lambda p: folder_labels[p],
-    )
-    if selected_folder != cur_folder:
-        st.session_state.selected_folder = selected_folder
-        new_weights = discover_weights(os.path.join(selected_folder, "weight"))
-        if new_weights:
-            idx = match_weight_index(new_weights, st.session_state.mode, args.pretrain_name, args.sft_name)
-            st.session_state.selected_weight = new_weights[idx]
-        else:
-            st.session_state.selected_weight = ""
-        st.rerun()
+    cur_weights = discover_weights(os.path.join(cur_folder, "weight"))
 
-    weights = discover_weights(os.path.join(selected_folder, "weight"))
-    if not weights:
-        st.sidebar.error(t("no_weights", weight_dir=os.path.join(selected_folder, "weight")))
-        st.stop()
+    tab_cfg, tab_hist = st.sidebar.tabs([t("tab_settings"), t("tab_history")])
 
-    mode_options = [MODE_CHAT, MODE_PRETRAIN]
-    mode_labels = {MODE_CHAT: t("mode_chat"), MODE_PRETRAIN: t("mode_pretrain")}
-    prev_mode = st.session_state.mode
-    mode = st.sidebar.radio(
-        t("mode_label"),
-        mode_options,
-        index=mode_options.index(prev_mode),
-        format_func=lambda m: mode_labels[m],
-    )
-    if mode != prev_mode:
-        st.session_state.mode = mode
-        _apply_mode_defaults(mode)
-        idx = match_weight_index(weights, mode, args.pretrain_name, args.sft_name)
-        st.session_state.selected_weight = weights[idx]
-        st.rerun()
+    with tab_hist:
+        if st.button(t("new_session_btn"), use_container_width=True, type="primary"):
+            _ensure_chat_mode(cur_weights, args)
+            sessions: list[dict] = st.session_state.sft_sessions
+            active_sess = _get_active_session()
+            if active_sess["messages"]:
+                if sessions and not sessions[0]["messages"]:
+                    st.session_state.active_session_id = sessions[0]["id"]
+                else:
+                    fresh = _new_empty_session()
+                    sessions.insert(0, fresh)
+                    st.session_state.active_session_id = fresh["id"]
+            save_sft_sessions(sessions, st.session_state.active_session_id)
+            st.rerun()
 
-    cur_weight = st.session_state.get("selected_weight", weights[0])
-    w_index = (
-        weights.index(cur_weight)
-        if cur_weight in weights
-        else match_weight_index(weights, mode, args.pretrain_name, args.sft_name)
-    )
-    selected_weight = st.sidebar.selectbox(t("weight_label"), weights, index=w_index)
-    st.session_state.selected_weight = selected_weight
+        if st.session_state.mode == MODE_PRETRAIN:
+            st.caption(t("pretrain_history_note"))
 
-    lower_w = selected_weight.lower()
-    if mode == MODE_CHAT and "pretrain" in lower_w:
-        st.sidebar.warning(t("weight_mismatch_chat"))
-    elif mode == MODE_PRETRAIN and "sft" in lower_w:
-        st.sidebar.warning(t("weight_mismatch_pretrain"))
+        sessions = st.session_state.sft_sessions
+        active_id = st.session_state.active_session_id
+        for sess in list(sessions):
+            sid = sess["id"]
+            is_active = (sid == active_id) and (st.session_state.mode == MODE_CHAT)
+            title = sess.get("title") or t("new_session")
+            c_item, c_del = st.columns([5, 1], gap="small")
+            if c_item.button(
+                title,
+                key=f"sel_{sid}",
+                use_container_width=True,
+                type="primary" if is_active else "secondary",
+            ):
+                _ensure_chat_mode(cur_weights, args)
+                st.session_state.active_session_id = sid
+                save_sft_sessions(sessions, sid)
+                st.rerun()
+            if c_del.button("✕", key=f"del_{sid}", help=t("delete_session_tip"), use_container_width=True):
+                sessions = [s for s in sessions if s["id"] != sid]
+                if not sessions:
+                    fresh = _new_empty_session()
+                    sessions = [fresh]
+                st.session_state.sft_sessions = sessions
+                if st.session_state.active_session_id == sid:
+                    st.session_state.active_session_id = sessions[0]["id"]
+                save_sft_sessions(sessions, st.session_state.active_session_id)
+                st.rerun()
 
-    st.sidebar.divider()
-    st.sidebar.subheader(t("params_header"))
+    with tab_cfg:
+        lang_map = {"中文": "zh", "English": "en"}
+        cur_lang = st.session_state.get("lang", "zh")
+        lang_choice = st.radio(
+            "Language / 语言",
+            list(lang_map.keys()),
+            index=0 if cur_lang == "zh" else 1,
+            horizontal=True,
+        )
+        if lang_map[lang_choice] != cur_lang:
+            st.session_state.lang = lang_map[lang_choice]
+            st.rerun()
 
-    history_rounds = 0
-    if mode == MODE_CHAT:
-        history_rounds = st.sidebar.slider(
-            t("history_rounds"), 0, 8, 0, step=1, help=t("history_help")
+        st.divider()
+
+        f_index = folder_paths.index(cur_folder) if cur_folder in folder_paths else 0
+        selected_folder = st.selectbox(
+            t("folder_label"),
+            folder_paths,
+            index=f_index,
+            format_func=lambda p: folder_labels[p],
+        )
+        if selected_folder != cur_folder:
+            st.session_state.selected_folder = selected_folder
+            new_weights = discover_weights(os.path.join(selected_folder, "weight"))
+            if new_weights:
+                idx = match_weight_index(new_weights, st.session_state.mode, args.pretrain_name, args.sft_name)
+                st.session_state.selected_weight = new_weights[idx]
+            else:
+                st.session_state.selected_weight = ""
+            st.rerun()
+
+        weights = discover_weights(os.path.join(selected_folder, "weight"))
+        if not weights:
+            st.error(t("no_weights", weight_dir=os.path.join(selected_folder, "weight")))
+            st.stop()
+
+        mode_options = [MODE_CHAT, MODE_PRETRAIN]
+        mode_labels = {MODE_CHAT: t("mode_chat"), MODE_PRETRAIN: t("mode_pretrain")}
+        prev_mode = st.session_state.mode
+        mode = st.radio(
+            t("mode_label"),
+            mode_options,
+            index=mode_options.index(prev_mode),
+            format_func=lambda m: mode_labels[m],
+        )
+        if mode != prev_mode:
+            st.session_state.mode = mode
+            _apply_mode_defaults(mode)
+            idx = match_weight_index(weights, mode, args.pretrain_name, args.sft_name)
+            st.session_state.selected_weight = weights[idx]
+            st.rerun()
+
+        cur_weight = st.session_state.get("selected_weight", weights[0])
+        w_index = (
+            weights.index(cur_weight)
+            if cur_weight in weights
+            else match_weight_index(weights, mode, args.pretrain_name, args.sft_name)
+        )
+        selected_weight = st.selectbox(t("weight_label"), weights, index=w_index)
+        st.session_state.selected_weight = selected_weight
+
+        lower_w = selected_weight.lower()
+        if mode == MODE_CHAT and "pretrain" in lower_w:
+            st.warning(t("weight_mismatch_chat"))
+        elif mode == MODE_PRETRAIN and "sft" in lower_w:
+            st.warning(t("weight_mismatch_pretrain"))
+
+        st.divider()
+        st.subheader(t("params_header"))
+
+        history_rounds = 0
+        if mode == MODE_CHAT:
+            history_rounds = st.slider(
+                t("history_rounds"), 0, 8, 0, step=1, help=t("history_help")
+            )
+
+        do_sample = st.checkbox(t("do_sample"), value=True)
+        max_length = st.slider(
+            t("max_length"), 256, 2048, key="max_length", step=64
+        )
+        max_new_tokens = st.slider(
+            t("max_new_tokens"), 64, 1536, key="max_new_tokens", step=64
+        )
+        temperature = st.slider(
+            t("temperature"), 0.10, 1.50, key="temperature", step=0.05, disabled=not do_sample
+        )
+        top_p = st.slider(
+            t("top_p"), 0.10, 1.00, key="top_p", step=0.05, disabled=not do_sample
+        )
+        top_k = st.slider(
+            t("top_k"), 0, 100, key="top_k", step=5, disabled=not do_sample
+        )
+        repetition_penalty = st.slider(
+            t("rep_penalty"), 1.00, 1.50, key="repetition_penalty", step=0.01
         )
 
-    do_sample = st.sidebar.checkbox(t("do_sample"), value=True)
-    max_length = st.sidebar.slider(
-        t("max_length"), 256, 2048, key="max_length", step=64
-    )
-    max_new_tokens = st.sidebar.slider(
-        t("max_new_tokens"), 64, 1536, key="max_new_tokens", step=64
-    )
-    temperature = st.sidebar.slider(
-        t("temperature"), 0.10, 1.50, key="temperature", step=0.05, disabled=not do_sample
-    )
-    top_p = st.sidebar.slider(
-        t("top_p"), 0.10, 1.00, key="top_p", step=0.05, disabled=not do_sample
-    )
-    top_k = st.sidebar.slider(
-        t("top_k"), 0, 100, key="top_k", step=5, disabled=not do_sample
-    )
-    repetition_penalty = st.sidebar.slider(
-        t("rep_penalty"), 1.00, 1.50, key="repetition_penalty", step=0.01
-    )
+        st.divider()
+        col1, col2 = st.columns(2)
+        if col1.button(t("clear_btn"), use_container_width=True):
+            if mode == MODE_CHAT:
+                active_sess = _get_active_session()
+                active_sess["messages"] = []
+                active_sess["title"] = ""
+                save_sft_sessions(st.session_state.sft_sessions, active_sess["id"])
+            else:
+                st.session_state.pretrain_records = []
+            st.rerun()
 
-    st.sidebar.divider()
-    col1, col2 = st.sidebar.columns(2)
-    if col1.button(t("clear_btn"), use_container_width=True):
-        if mode == MODE_CHAT:
-            st.session_state.chat_messages = []
-        else:
-            st.session_state.pretrain_records = []
-        st.rerun()
-
-    can_regen = bool(st.session_state.chat_messages) if mode == MODE_CHAT else bool(st.session_state.pretrain_records)
-    if col2.button(t("regen_btn"), use_container_width=True, disabled=not can_regen):
-        st.session_state.pending_regen = True
-        st.rerun()
+        can_regen = bool(_get_active_session()["messages"]) if mode == MODE_CHAT else bool(st.session_state.pretrain_records)
+        if col2.button(t("regen_btn"), use_container_width=True, disabled=not can_regen):
+            st.session_state.pending_regen = True
+            st.rerun()
 
     gen_params = {
         "history_rounds": history_rounds,
@@ -554,7 +735,8 @@ def render_sidebar(
 
 def render_chat_mode(model, tok, device: str, app_name: str, gen_params: dict) -> None:
     st.info(t("mode_tip_chat"))
-    messages = st.session_state.chat_messages
+    active_sess = _get_active_session()
+    messages = active_sess["messages"]
 
     prompt_to_run = None
     if st.session_state.pending_regen:
@@ -607,6 +789,8 @@ def render_chat_mode(model, tok, device: str, app_name: str, gen_params: dict) -
         st.caption(stats)
 
     messages.append({"role": "assistant", "content": answer, "stats": stats})
+    _sync_active_session(touch=True)
+    st.rerun()
 
 
 def render_pretrain_mode(model, tok, device: str, folder_path: str, gen_params: dict) -> None:

@@ -2,6 +2,7 @@ import json
 import os
 import re
 import threading
+import time
 import webview
 
 from infer_onnx import ScutieOnnxEngine, get_app_dir
@@ -97,9 +98,75 @@ class ScutieBridge:
         self._engine: ScutieOnnxEngine | None = None
         self._loaded_path = ""
         self._engine_lock = threading.Lock()
+        self._history_file = os.path.join(self._app_dir, "history", "sessions.json")
+        self._history_lock = threading.Lock()
         self._stop_event = threading.Event()
         self._gen_seq = 0
         self._window: webview.Window | None = None
+
+    @staticmethod
+    def _sanitize_sessions(raw_sessions) -> list[dict]:
+        cleaned: list[dict] = []
+        if not isinstance(raw_sessions, list):
+            return cleaned
+        for item in raw_sessions:
+            if not isinstance(item, dict):
+                continue
+            sid = str(item.get("id") or "").strip()
+            if not sid:
+                continue
+            raw_msgs = item.get("messages", [])
+            msgs: list[dict] = []
+            if isinstance(raw_msgs, list):
+                for m in raw_msgs:
+                    if isinstance(m, dict) and m.get("role") in ("user", "assistant"):
+                        entry = {"role": m["role"], "content": str(m.get("content", ""))}
+                        if m.get("stats"):
+                            entry["stats"] = str(m["stats"])
+                        msgs.append(entry)
+            cleaned.append({
+                "id": sid,
+                "title": str(item.get("title") or ""),
+                "updated_at": float(item.get("updated_at") or time.time()),
+                "messages": msgs,
+            })
+        return cleaned
+
+    def _load_sessions(self) -> dict:
+        with self._history_lock:
+            if not os.path.isfile(self._history_file):
+                return {"active_id": "", "sessions": []}
+            try:
+                with open(self._history_file, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                if not isinstance(data, dict):
+                    return {"active_id": "", "sessions": []}
+                sessions = self._sanitize_sessions(data.get("sessions", []))
+                active_id = str(data.get("active_id") or "")
+                return {"active_id": active_id, "sessions": sessions}
+            except Exception:
+                return {"active_id": "", "sessions": []}
+
+    def save_sessions(self, payload: dict) -> bool:
+        if not isinstance(payload, dict):
+            return False
+        sessions = self._sanitize_sessions(payload.get("sessions", []))
+        active_id = str(payload.get("active_id") or "")
+        with self._history_lock:
+            try:
+                os.makedirs(os.path.dirname(self._history_file), exist_ok=True)
+                tmp = self._history_file + ".tmp"
+                with open(tmp, "w", encoding="utf-8") as f:
+                    json.dump(
+                        {"active_id": active_id, "sessions": sessions},
+                        f,
+                        ensure_ascii=False,
+                        indent=2,
+                    )
+                os.replace(tmp, self._history_file)
+                return True
+            except OSError:
+                return False
 
     def _eval(self, js_code: str) -> None:
         if self._window is not None:
@@ -117,6 +184,7 @@ class ScutieBridge:
             "selected_weight": self._selected_weight,
             "model_dir": self._model_dir,
             "defaults": DEFAULT_PARAMS,
+            "history": self._load_sessions(),
         }
 
     def switch_weight(self, weight_name: str) -> None:

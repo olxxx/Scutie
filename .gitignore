@@ -23,6 +23,9 @@ weight/*.safetensors
 log/*.txt
 log/*.log
 
+# Local chat history (generated at runtime)
+history/
+
 # Datasets (download from https://www.modelscope.cn/datasets/olxxxx/Scutie)
 dataset/pretrain/
 dataset/sft/
